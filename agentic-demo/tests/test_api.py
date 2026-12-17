@@ -219,8 +219,12 @@ def test_reject_workflow() -> None:
     assert response.status_code == 200
     state = response.json()
     assert state["approved"] is False
-    assert state["status"] == "rejected"
+    assert state["status"] == "analyzing"
     assert state["activity_log"][-1]["message"] == "Plan rejected by human"
+
+    refreshed = client.get(f"/api/workflows/{created['workflow_id']}").json()
+    assert refreshed["status"] == "awaiting_approval"
+    assert refreshed["task_plan"] is not None
 
 
 def test_report_requires_completed_workflow() -> None:

@@ -255,6 +255,6 @@ def test_failed_ai_code_switches_to_controlled_implementation(
     assert result.test_result is not None
     assert result.test_result.success is True
     assert (
-        "AI-generated implementation failed the independently generated test suite; "
-        "switching to controlled execution" in [entry.message for entry in result.activity_log]
+        "AI-generated implementation failed the independent test suite; requesting an AI repair"
+        in [entry.message for entry in result.activity_log]
     )

@@ -226,10 +226,11 @@ class ImplementationAgent:
         self,
         task_plan: TaskPlan | None = None,
         simulate_test_failure: bool = False,
+        repair_feedback: str | None = None,
     ) -> ImplementationResult:
         if self.mode == "ai" and self.provider is not None and not simulate_test_failure:
             try:
-                return self._run_ai(task_plan)
+                return self._run_ai(task_plan, repair_feedback)
             except Exception as error:
                 return self._run_controlled(
                     simulate_test_failure=False,
@@ -243,7 +244,11 @@ class ImplementationAgent:
             fallback_reason = "Repair demonstration uses the controlled defect fixture"
         return self._run_controlled(simulate_test_failure, fallback_reason)
 
-    def _run_ai(self, task_plan: TaskPlan | None) -> ImplementationResult:
+    def _run_ai(
+        self,
+        task_plan: TaskPlan | None,
+        repair_feedback: str | None = None,
+    ) -> ImplementationResult:
         prompt = (
             "Generate a small runnable FastAPI URL-shortener project. "
             "Use sqlite3 directly and implement POST /urls, GET /{short_code}, and "
@@ -253,6 +258,13 @@ class ImplementationAgent:
             "test suite. Do not include markdown fences in file content.\n\nTask plan:\n"
             f"{task_plan.model_dump_json(indent=2) if task_plan else 'No task plan supplied'}"
         )
+        if repair_feedback:
+            prompt += (
+                "\n\nThis is a repair attempt. Fix the implementation based on the "
+                "independent pytest failures below. Preserve the requested behavior and "
+                "return all three complete application files.\n\n"
+                f"Pytest feedback:\n{repair_feedback}"
+            )
         response = self.provider.generate("implementation", prompt)
         if not isinstance(response, dict) or not isinstance(response.get("files"), list):
             raise ValueError("AI response did not contain an implementation file list")

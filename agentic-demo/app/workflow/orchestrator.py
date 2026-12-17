@@ -340,8 +340,52 @@ def execute_workflow(workflow_id: str) -> WorkflowState:
             if state.implementation.method == "ai":
                 add_activity(
                     state,
-                    "AI-generated implementation failed the independently generated "
-                    "test suite; switching to controlled execution",
+                    "AI-generated implementation failed the independent test suite; "
+                    "requesting an AI repair",
+                )
+                repair_feedback = "\n\n".join(state.test_result.failures)
+                repair_started = _begin_stage(
+                    state,
+                    "implementation",
+                    "Repairing the AI implementation from independent pytest feedback...",
+                    model=_reasoning_model(),
+                )
+                state.implementation = ImplementationAgent(
+                    provider=implementation_provider,
+                    mode="ai",
+                ).run(state.task_plan, repair_feedback=repair_feedback)
+                _finish_stage(
+                    state,
+                    "implementation",
+                    repair_started,
+                    "AI implementation repair completed"
+                    if state.implementation.method == "ai"
+                    else "AI repair fell back to controlled implementation",
+                )
+                if state.implementation.method == "ai":
+                    retry_started = _begin_stage(
+                        state,
+                        "testing",
+                        "Re-running independent tests against the repaired AI implementation...",
+                        model=_reasoning_model(),
+                    )
+                    state.test_result = TestAgent(
+                        provider=test_provider,
+                        mode="ai",
+                    ).run(state.task_plan)
+                    _finish_stage(
+                        state,
+                        "testing",
+                        retry_started,
+                        "AI repair test execution completed",
+                        status="completed" if state.test_result.success else "failed",
+                    )
+
+            if not state.test_result.success and state.implementation.method == "ai":
+                add_activity(
+                    state,
+                    "AI repair did not pass the independent test suite; "
+                    "switching to controlled execution",
                 )
                 state.implementation = ImplementationAgent(mode="controlled").run(state.task_plan)
                 state.implementation.fallback_reason = (
