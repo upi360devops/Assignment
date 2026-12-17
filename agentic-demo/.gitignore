@@ -1,0 +1,28 @@
+# Python bytecode and tool caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.pytest_*_tmp/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# Virtual environments and local configuration
+.venv/
+venv/
+.env
+
+# Runtime databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Deterministic runtime output; retain the directory placeholder
+generated/*
+!generated/.gitkeep
+
+# Local tooling
+.idea/
+.vscode/

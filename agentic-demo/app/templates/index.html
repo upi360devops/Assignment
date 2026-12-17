@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Agentic Software Engineering Demo</title>
+    <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}">
+</head>
+<body>
+    <header class="hero">
+        <div class="container header-row">
+            <div>
+                <p class="eyebrow">INTERVIEW DEMO</p>
+                <h1>Agentic Software Engineering Demo</h1>
+                <p>Structured agents, human approval, deterministic delivery.</p>
+            </div>
+            <div id="ai-engine" class="engine-panel">
+                <p class="eyebrow">AI ENGINE</p>
+                <strong id="engine-provider">Checking...</strong>
+                <span id="engine-model" class="engine-detail"></span>
+                <span id="engine-status" class="engine-detail">System Ready — loading provider status</span>
+            </div>
+        </div>
+    </header>
+
+    <main class="container">
+        <section class="card start-card">
+            <h2>Start a workflow</h2>
+            <form id="workflow-form">
+                <label for="scenario">Scenario</label>
+                <select id="scenario" name="scenario">
+                    <option value="greenfield">Greenfield</option>
+                    <option value="brownfield">Brownfield</option>
+                    <option value="ambiguous">Ambiguous</option>
+                </select>
+
+                <label for="requirement">Requirement</label>
+                <textarea id="requirement" name="requirement" rows="4" required></textarea>
+
+                <div class="form-actions">
+                    <label class="checkbox-label">
+                        <input id="simulate-failure" type="checkbox">
+                        Simulate test failure and repair
+                    </label>
+                    <button id="run-button" type="submit">Run Analysis</button>
+                </div>
+            </form>
+        </section>
+
+        <div id="error-box" class="error-box" role="alert" hidden></div>
+
+        <section id="results" hidden>
+            <div class="status-row">
+                <div>
+                    <p class="eyebrow">WORKFLOW STATUS</p>
+                    <h2 id="final-status">READY</h2>
+                </div>
+                <code id="workflow-id"></code>
+            </div>
+
+            <article class="card workflow-monitor">
+                <div class="monitor-header">
+                    <div>
+                        <p class="eyebrow">LIVE EXECUTION</p>
+                        <h2 id="workflow-progress-title">Workflow Progress &amp; Activity</h2>
+                    </div>
+                    <span class="live-indicator"><span class="live-dot"></span> Live</span>
+                </div>
+                <div class="monitor-grid">
+                    <section aria-labelledby="timeline-title">
+                        <h3 id="timeline-title">Workflow stages</h3>
+                        <ol id="workflow-timeline" class="workflow-timeline"></ol>
+                    </section>
+                    <section class="activity-pane" aria-labelledby="activity-title">
+                        <h3 id="activity-title">Activity</h3>
+                        <ol id="activity-log" class="activity-log"></ol>
+                    </section>
+                </div>
+            </article>
+
+            <article id="completion-card" class="card completion-card" hidden></article>
+
+            <section id="review-section" class="card review-section" hidden>
+                <div class="review-header">
+                    <div>
+                        <p class="eyebrow">FINAL DELIVERABLE</p>
+                        <h2>Engineering Review Document</h2>
+                    </div>
+                    <a id="review-open-link" class="button-link" target="_blank">Open Preview</a>
+                </div>
+                <article id="review-content" class="review-content markdown-preview">Loading engineering report...</article>
+            </section>
+        </section>
+    </main>
+
+    <div id="detail-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" hidden>
+        <div class="modal-backdrop" data-close-modal></div>
+        <div class="modal-dialog" role="document">
+            <div class="modal-header">
+                <div>
+                    <p class="eyebrow">STAGE OUTPUT</p>
+                    <h2 id="modal-title">Agent details</h2>
+                </div>
+                <button id="modal-close" class="icon-button modal-close" type="button" aria-label="Close details">&#10005;</button>
+            </div>
+            <div id="modal-body" class="modal-body"></div>
+        </div>
+    </div>
+
+    <script>
+        const requirements = {
+            greenfield: "Build a scalable URL shortener service with APIs, persistence and analytics.",
+            brownfield: "Enhance the existing URL shortener to support click analytics.",
+            ambiguous: "Make our URL shortener faster and improve analytics."
+        };
+        const form = document.getElementById("workflow-form");
+        const scenario = document.getElementById("scenario");
+        const requirement = document.getElementById("requirement");
+        const runButton = document.getElementById("run-button");
+        const errorBox = document.getElementById("error-box");
+        const results = document.getElementById("results");
+        const detailModal = document.getElementById("detail-modal");
+        const modalTitle = document.getElementById("modal-title");
+        const modalBody = document.getElementById("modal-body");
+        const terminalStatuses = new Set(["awaiting_approval", "completed", "rejected", "failed"]);
+        const stageOrder = [
+            ["requirement", "Requirement"], ["architecture", "Architecture"],
+            ["risk", "Risk"], ["planner", "Planning"], ["approval", "Approval"],
+            ["implementation", "Implementation"], ["testing", "Testing"],
+            ["validation", "Validation"]
+        ];
+        let currentState = null;
+        let pollTimer = null;
+        let elapsedTimer = null;
+        let reviewWorkflowId = null;
+        let lastFocusedElement = null;
+
+        const escapeHtml = value => String(value ?? "")
+            .replaceAll("&", "&amp;").replaceAll("<", "&lt;")
+            .replaceAll(">", "&gt;").replaceAll('"', "&quot;")
+            .replaceAll("'", "&#039;");
+
+        function list(items) {
+            return items && items.length
+                ? `<ul>${items.map(item => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`
+                : '<p class="muted">None</p>';
+        }
+
+        function subsection(title, content) {
+            return `<h3>${title}</h3>${content}`;
+        }
+
+        function durationText(execution) {
+            if (execution.status === "running" && execution.started_at) {
+                const seconds = Math.max(0, (Date.now() - new Date(execution.started_at).getTime()) / 1000);
+                return `Running for ${seconds.toFixed(1)}s`;
+            }
+            return execution.duration_seconds == null ? "" : `Completed in ${execution.duration_seconds.toFixed(1)}s`;
+        }
+
+        function detailIcon() {
+            return `<svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 3h11l5 5v13H4z"></path>
+                <path d="M15 3v6h5M8 13h8M8 17h8"></path>
+            </svg>`;
+        }
+
+        function hasStageDetails(state, key) {
+            return {
+                requirement: Boolean(state.requirement_analysis),
+                architecture: Boolean(state.architecture),
+                risk: Boolean(state.risk_analysis),
+                planner: Boolean(state.task_plan),
+                implementation: Boolean(state.implementation),
+                testing: Boolean(state.test_result),
+                repair: state.repair_attempted,
+                validation: Boolean(state.validation)
+            }[key] || false;
+        }
+
+        function stageDetails(state, key) {
+            if (key === "requirement") {
+                const analysis = state.requirement_analysis;
+                let content = `<p>${escapeHtml(analysis.summary)}</p>` +
+                    subsection("Functional requirements", list(analysis.functional_requirements)) +
+                    subsection("Non-functional requirements", list(analysis.non_functional_requirements)) +
+                    subsection("Assumptions", list(analysis.assumptions)) +
+                    subsection("Ambiguities", list(analysis.ambiguities));
+                if (state.brownfield_analysis) {
+                    const impact = state.brownfield_analysis;
+                    content += subsection("Brownfield impacted files", list(impact.impacted_files)) +
+                        subsection("Required changes", list(impact.required_changes)) +
+                        subsection("Potential API", `<code>${escapeHtml(impact.potential_api)}</code>`);
+                }
+                return content;
+            }
+            if (key === "architecture") {
+                const architecture = state.architecture;
+                return subsection("Style", `<p>${escapeHtml(architecture.style)}</p>`) +
+                    subsection("Components", list(architecture.components)) +
+                    subsection("APIs", list(architecture.api_endpoints)) +
+                    subsection("Persistence", `<p>${escapeHtml(architecture.persistence)}</p>`) +
+                    subsection("Tradeoffs", list(architecture.tradeoffs));
+            }
+            if (key === "risk") {
+                const risk = state.risk_analysis;
+                return `<p class="risk-level">Overall risk: ${escapeHtml(risk.overall_risk)}</p>` +
+                    subsection("Risks", list(risk.risks)) +
+                    subsection("Mitigations", list(risk.mitigations));
+            }
+            if (key === "planner") {
+                const rows = state.task_plan.tasks.map(task => `<tr>
+                    <td><code>${escapeHtml(task.id)}</code></td><td>${escapeHtml(task.title)}</td>
+                    <td>${escapeHtml(task.dependencies.join(", ") || "None")}</td></tr>`).join("");
+                return `<div class="table-wrap"><table><thead><tr><th>ID</th><th>Task</th><th>Dependencies</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+            }
+            if (key === "implementation") {
+                const method = state.implementation.method === "ai"
+                    ? "AI model generation" : "Controlled template generation";
+                const fallback = state.implementation.fallback_reason
+                    ? subsection("Automatic fallback", `<p>${escapeHtml(state.implementation.fallback_reason)}</p>`)
+                    : "";
+                return `<p class="success">${escapeHtml(method)} completed successfully.</p>` +
+                    fallback +
+                    subsection("Files", list(state.implementation.generated_files)) +
+                    subsection("Notes", list(state.implementation.notes));
+            }
+            if (key === "testing") {
+                const test = state.test_result;
+                const analysis = test.analysis
+                    ? subsection("AI review", `<p>${escapeHtml(test.analysis.summary)}</p>` +
+                        subsection("Findings", list(test.analysis.findings)) +
+                        subsection("Recommendations", list(test.analysis.recommendations)))
+                    : "";
+                const fallback = test.fallback_reason
+                    ? subsection("AI review fallback", `<p>${escapeHtml(test.fallback_reason)}</p>`)
+                    : "";
+                const generationFallback = test.test_generation_fallback_reason
+                    ? subsection("Test generation fallback", `<p>${escapeHtml(test.test_generation_fallback_reason)}</p>`)
+                    : "";
+                const generatedTest = test.generated_test_file
+                    ? subsection("Generated test suite", `<p>${escapeHtml(test.generated_test_file)}</p>`)
+                    : "";
+                return `<p class="${test.success ? "success" : "failure"}">${test.success ? "PASSED" : "FAILED"}</p>
+                    <div class="metrics"><span>Total <strong>${test.total}</strong></span>
+                    <span>Passed <strong>${test.passed}</strong></span>
+                    <span>Failed <strong>${test.failed}</strong></span></div>` +
+                    subsection("Test authoring", `<p>${escapeHtml(test.test_generation_method === "ai" ? "Generated independently by AI" : "Controlled fallback suite")}</p>`) +
+                    generatedTest + subsection("Test-generation notes", list(test.test_generation_notes)) +
+                    generationFallback + subsection("Failures", list(test.failures)) + analysis + fallback;
+            }
+            if (key === "repair") {
+                return '<p class="success">One controlled repair was applied and tests were re-executed.</p>' +
+                    subsection("Implementation notes", list(state.implementation?.notes || []));
+            }
+            if (key === "validation") {
+                const validation = state.validation;
+                return `<p class="${validation.success ? "success" : "failure"}">${escapeHtml(validation.overall_status)}</p>` +
+                    subsection("Checks", list(validation.checks)) +
+                    subsection("Warnings", list(validation.warnings));
+            }
+            return '<p class="muted">No stage output is available.</p>';
+        }
+
+        function openStageModal(key) {
+            if (!currentState || !hasStageDetails(currentState, key)) return;
+            const execution = currentState.agent_executions[key];
+            lastFocusedElement = document.activeElement;
+            modalTitle.textContent = `${execution.name} Output`;
+            modalBody.innerHTML = stageDetails(currentState, key);
+            detailModal.hidden = false;
+            document.body.classList.add("modal-open");
+            document.getElementById("modal-close").focus();
+        }
+
+        function closeStageModal() {
+            detailModal.hidden = true;
+            document.body.classList.remove("modal-open");
+            if (lastFocusedElement) lastFocusedElement.focus();
+        }
+
+        function checkpoint(status) {
+            if (status === "running") {
+                return '<span class="checkpoint-spinner" aria-label="In progress"></span>';
+            }
+            const icons = {
+                completed: "&#10003;",
+                failed: "&#10005;",
+                approval_required: "&#8214;"
+            };
+            return `<span aria-hidden="true">${icons[status] || ""}</span>`;
+        }
+
+        function stageStatusLabel(status) {
+            return {
+                waiting: "Waiting",
+                running: "In progress",
+                completed: "Completed",
+                failed: "Failed",
+                approval_required: "Approval required"
+            }[status] || status.replaceAll("_", " ");
+        }
+
+        function renderWorkflowMonitor(state) {
+            const stages = [...stageOrder];
+            if (state.repair_attempted || state.agent_executions.repair.status !== "waiting") {
+                stages.splice(stages.length - 1, 0, ["repair", "Repair"]);
+            }
+
+            document.getElementById("workflow-timeline").innerHTML = stages.map(([key]) => {
+                const execution = state.agent_executions[key];
+                const reasoning = ["requirement", "architecture", "risk", "planner", "testing"].includes(key);
+                let executionKind = reasoning ? "AI Reasoning" : "Controlled Execution";
+                if (key === "implementation") {
+                    executionKind = state.implementation?.method === "ai"
+                        ? "AI Reasoning · Code Generation"
+                        : state.implementation?.fallback_reason
+                            ? "Controlled Fallback"
+                            : "AI Reasoning · Code Generation";
+                }
+                const model = execution.model
+                    ? `<span class="stage-model">${escapeHtml(execution.model)}</span>` : "";
+                const timer = durationText(execution);
+                const startedAt = execution.status === "running" && execution.started_at
+                    ? ` data-started-at="${escapeHtml(execution.started_at)}"` : "";
+                const command = key === "testing" && execution.status !== "waiting"
+                    ? '<code class="safe-command">python -m pytest generated/url_shortener/test_url_shortener.py -q</code>' : "";
+                const detailsButton = hasStageDetails(state, key)
+                    ? `<button class="icon-button stage-detail-button" type="button" data-stage="${key}" aria-label="View ${escapeHtml(execution.name)} output" title="View output">${detailIcon()}</button>`
+                    : "";
+                const approvalActions = key === "approval" && state.status === "awaiting_approval"
+                    ? `<div class="inline-approval">
+                        <strong>Human confirmation required</strong>
+                        <span>Review the agent outputs before AI implementation begins.</span>
+                        <div class="button-group">
+                            <button id="approve-button" type="button">Approve Plan</button>
+                            <button id="reject-button" class="secondary danger" type="button">Reject</button>
+                        </div>
+                        <span id="approval-progress" class="muted"></span>
+                    </div>` : "";
+                return `<li class="timeline-stage status-${escapeHtml(execution.status)}">
+                    <div class="checkpoint">${checkpoint(execution.status)}</div>
+                    <div class="stage-content">
+                        <div class="stage-heading">
+                            <strong>${escapeHtml(execution.name)}</strong>
+                            <span class="stage-actions">${detailsButton}
+                            <span class="stage-status">${escapeHtml(stageStatusLabel(execution.status))}</span></span>
+                        </div>
+                        <span class="execution-kind">${escapeHtml(executionKind)}</span>
+                        <div class="stage-details">
+                            ${model}<span>${escapeHtml(execution.message || "Waiting to start")}</span>
+                            ${timer ? `<span class="elapsed"${startedAt}>${escapeHtml(timer)}</span>` : ""}
+                            ${command}${approvalActions}
+                        </div>
+                    </div>
+                </li>`;
+            }).join("");
+
+            const activityLog = document.getElementById("activity-log");
+            activityLog.innerHTML = state.activity_log.length
+                ? state.activity_log.map(entry => `<li><time>${new Date(entry.timestamp).toLocaleTimeString()}</time><span>${escapeHtml(entry.message)}</span></li>`).join("")
+                : '<li class="empty-activity">Activity will appear as the workflow runs.</li>';
+            activityLog.scrollTop = activityLog.scrollHeight;
+
+            document.querySelectorAll(".stage-detail-button").forEach(button => {
+                button.addEventListener("click", () => openStageModal(button.dataset.stage));
+            });
+            const approveButton = document.getElementById("approve-button");
+            const rejectButton = document.getElementById("reject-button");
+            if (approveButton && rejectButton) {
+                approveButton.onclick = () => decide(state, "approve");
+                rejectButton.onclick = () => decide(state, "reject");
+            }
+        }
+
+        function refreshElapsedTimer() {
+            const hasRunning = currentState && Object.values(currentState.agent_executions)
+                .some(execution => execution.status === "running");
+            if (hasRunning && !elapsedTimer) {
+                elapsedTimer = setInterval(() => {
+                    document.querySelectorAll(".elapsed[data-started-at]").forEach(element => {
+                        const seconds = Math.max(0, (
+                            Date.now() - new Date(element.dataset.startedAt).getTime()
+                        ) / 1000);
+                        element.textContent = `Running for ${seconds.toFixed(1)}s`;
+                    });
+                }, 250);
+            } else if (!hasRunning && elapsedTimer) {
+                clearInterval(elapsedTimer);
+                elapsedTimer = null;
+            }
+        }
+
+        function updateRunButton(state) {
+            const active = !["completed", "rejected", "failed"].includes(state.status);
+            runButton.disabled = active;
+            runButton.textContent = state.status === "awaiting_approval"
+                ? "Awaiting Approval"
+                : active ? "Workflow Running..." : "Run New Workflow";
+        }
+
+        function renderCompletion(state) {
+            const card = document.getElementById("completion-card");
+            if (state.status !== "completed") {
+                card.hidden = true;
+                return;
+            }
+            const provider = document.getElementById("engine-provider").textContent;
+            const model = document.getElementById("engine-model").textContent;
+            card.innerHTML = `<p class="completion-title">✓ WORKFLOW COMPLETED</p>
+                <p>Engineering outcome successfully generated.</p>
+                <div class="completion-metrics"><span>Total workflow time: <strong>${Number(state.duration_seconds || 0).toFixed(1)}s</strong></span>
+                <span>AI provider: <strong>${escapeHtml(provider)}</strong></span>
+                ${model ? `<span>Model: <strong>${escapeHtml(model.replace("Model: ", ""))}</strong></span>` : ""}
+                <span>Agents executed: <strong>4 AI reasoning agents</strong></span>
+                <span>Implementation: <strong>${escapeHtml(state.implementation?.method || "unknown")}</strong></span>
+                <span>Tests: <strong>${state.test_result ? state.test_result.passed : 0} passed</strong></span>
+                <span>Validation: <strong>${escapeHtml(state.validation?.overall_status || "Unknown")}</strong></span></div>`;
+            card.hidden = false;
+        }
+
+        function showStatus(status) {
+            const failed = status.includes("failed");
+            const labels = {
+                awaiting_approval: "AWAITING APPROVAL",
+                completed: "COMPLETED",
+                rejected: "REJECTED"
+            };
+            const element = document.getElementById("final-status");
+            element.textContent = failed
+                ? "FAILED"
+                : (labels[status] || status.replaceAll("_", " ").toUpperCase());
+            element.className = status === "completed" ? "success"
+                : (status === "rejected" || failed) ? "failure"
+                : status === "awaiting_approval" ? "warning" : "";
+        }
+
+        function renderWorkflow(state) {
+            currentState = state;
+            results.hidden = false;
+            const scenarioName = ({
+                greenfield: "Greenfield",
+                brownfield: "Brownfield",
+                ambiguous: "Ambiguous"
+            })[state.scenario] || state.scenario;
+            document.getElementById("workflow-progress-title").textContent =
+                `Workflow Progress & Activity for ${scenarioName}`;
+            showStatus(state.status);
+            document.getElementById("workflow-id").textContent = state.workflow_id;
+            renderWorkflowMonitor(state);
+            renderCompletion(state);
+            refreshElapsedTimer();
+            updateRunButton(state);
+            renderReviewDocument(state);
+        }
+
+        async function renderReviewDocument(state) {
+            const section = document.getElementById("review-section");
+            if (state.status !== "completed") {
+                section.hidden = true;
+                if (reviewWorkflowId !== state.workflow_id) reviewWorkflowId = null;
+                return;
+            }
+
+            section.hidden = false;
+            const previewPath = `/api/workflows/${state.workflow_id}/report/preview`;
+            document.getElementById("review-open-link").href = previewPath;
+            if (reviewWorkflowId === state.workflow_id) return;
+
+            reviewWorkflowId = state.workflow_id;
+            const content = document.getElementById("review-content");
+            content.textContent = "Loading engineering report...";
+            try {
+                const report = await requestText(`${previewPath}?embedded=true`);
+                if (currentState?.workflow_id === state.workflow_id) {
+                    content.innerHTML = report;
+                }
+            } catch (error) {
+                content.textContent = `Unable to load engineering report: ${error.message}`;
+            }
+        }
+
+        async function requestText(path) {
+            const response = await fetch(path);
+            if (!response.ok) throw new Error(`Request failed with status ${response.status}`);
+            return response.text();
+        }
+
+        async function requestJson(path, options = {}) {
+            const response = await fetch(path, options);
+            if (!response.ok) {
+                let message = `Request failed with status ${response.status}`;
+                try { message = (await response.json()).detail || message; } catch (_) {}
+                throw new Error(message);
+            }
+            return response.json();
+        }
+
+        function stopPolling() {
+            if (pollTimer) clearTimeout(pollTimer);
+            pollTimer = null;
+        }
+
+        function startPolling(workflowId) {
+            stopPolling();
+            const poll = async () => {
+                try {
+                    const state = await requestJson(`/api/workflows/${workflowId}`);
+                    renderWorkflow(state);
+                    if (!terminalStatuses.has(state.status)) {
+                        pollTimer = setTimeout(poll, 750);
+                    } else {
+                        pollTimer = null;
+                    }
+                } catch (error) {
+                    stopPolling();
+                    if (currentState) {
+                        currentState.status = "failed";
+                        Object.values(currentState.agent_executions).forEach(execution => {
+                            if (execution.status === "running") {
+                                execution.status = "failed";
+                                execution.message = "Workflow state was lost after a server restart.";
+                            }
+                        });
+                        renderWorkflow(currentState);
+                    }
+                    const restartHint = error.message.includes("404")
+                        ? "\n\nThe in-memory workflow was lost after Uvicorn restarted. " +
+                          "Restart with: python run.py --reload, then run a new workflow."
+                        : "";
+                    showError(`Workflow Error\n\n${error.message}${restartHint}`);
+                    runButton.disabled = false;
+                    runButton.textContent = "Run New Workflow";
+                }
+            };
+            poll();
+        }
+
+        async function loadSystemInformation() {
+            try {
+                const system = await requestJson("/api/system");
+                document.getElementById("engine-provider").textContent = `● ${system.provider}`;
+                document.getElementById("engine-model").textContent = system.model ? `Model: ${system.model}` : "";
+                const status = document.getElementById("engine-status");
+                status.textContent = system.message;
+                status.className = `engine-detail ${system.ollama_available === false ? "failure" : "success"}`;
+            } catch (error) {
+                document.getElementById("engine-provider").textContent = "Provider status unavailable";
+                document.getElementById("engine-status").textContent = error.message;
+            }
+        }
+
+        async function decide(state, action) {
+            clearError();
+            const approve = document.getElementById("approve-button");
+            const reject = document.getElementById("reject-button");
+            approve.disabled = true;
+            reject.disabled = true;
+            document.getElementById("approval-progress").textContent = action === "approve"
+                ? "Generating implementation, running tests, and validating..."
+                : "Rejecting plan...";
+            try {
+                const updated = await requestJson(`/api/workflows/${state.workflow_id}/${action}`, {method: "POST"});
+                renderWorkflow(updated);
+                startPolling(state.workflow_id);
+            } catch (error) {
+                showError(error.message);
+                approve.disabled = false;
+                reject.disabled = false;
+            }
+        }
+
+        function showError(message) {
+            errorBox.textContent = message;
+            errorBox.hidden = false;
+        }
+
+        function clearError() {
+            errorBox.textContent = "";
+            errorBox.hidden = true;
+        }
+
+        document.getElementById("modal-close").addEventListener("click", closeStageModal);
+        document.querySelector("[data-close-modal]").addEventListener("click", closeStageModal);
+        document.addEventListener("keydown", event => {
+            if (event.key === "Escape" && !detailModal.hidden) closeStageModal();
+        });
+        scenario.addEventListener("change", () => requirement.value = requirements[scenario.value]);
+        form.addEventListener("submit", async event => {
+            event.preventDefault();
+            stopPolling();
+            clearError();
+            runButton.disabled = true;
+            runButton.textContent = "Workflow Running...";
+            try {
+                const state = await requestJson("/api/workflows", {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({
+                        requirement: requirement.value,
+                        scenario: scenario.value,
+                        simulate_test_failure: document.getElementById("simulate-failure").checked
+                    })
+                });
+                renderWorkflow(state);
+                startPolling(state.workflow_id);
+                results.scrollIntoView({block: "start"});
+            } catch (error) {
+                showError(`Workflow Error\n\n${error.message}\n\nVerify the selected provider is reachable, its API key is configured, and the configured model is available.`);
+                runButton.disabled = false;
+                runButton.textContent = "Run New Workflow";
+            }
+        });
+        requirement.value = requirements.greenfield;
+        loadSystemInformation();
+    </script>
+</body>
+</html>
