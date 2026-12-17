@@ -22,6 +22,7 @@ flowchart LR
     AA --> P[Planner Agent]
     RK --> P
     P --> H[Human Approval]
+    H -->|Reject: rerun review| RA
     H --> I[Implementation Agent]
     I --> T[Test Agent]
     T -->|Pass| V[Validation Agent]
@@ -291,9 +292,15 @@ context.
 1. Open the web UI and select Greenfield, Brownfield, or Ambiguous.
 2. Enter or edit the requirement and choose **Run Analysis**.
 3. Review requirement, architecture, risk, and task-plan output.
-4. Approve the plan to start AI implementation and independent AI test generation.
-5. Inspect pytest evidence, validation results, generated files, and the formatted
+4. Rejecting the plan records the decision and reruns requirement analysis, architecture,
+   risk analysis, and planning. The workflow returns to human approval with refreshed
+   review output; this cycle can be repeated until the plan is approved.
+5. Approve the plan to start AI implementation and independent AI test generation.
+6. Inspect pytest evidence, validation results, generated files, and the formatted
    Engineering Review Document.
+
+The **Workflow Progress & Activity** heading includes the selected scenario name, such
+as **Workflow Progress & Activity for Greenfield**.
 
 Generated application files are written to `generated/url_shortener/`; engineering
 reports are written to `generated/reports/`. These runtime outputs are ignored by Git.
